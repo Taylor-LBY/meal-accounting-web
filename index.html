@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>🍚 吃饭记账 - Web版</title>
+  <!-- Bootstrap CSS -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <!-- FontAwesome -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    body { background-color: #f8f9fa; }
+    .navbar { margin-bottom: 20px; }
+    .card { border-radius: 15px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-bottom: 20px; }
+    .role-badge { display: inline-block; padding: 5px 15px; border-radius: 20px; font-weight: bold; margin-bottom: 20px; }
+    .bg-chef { background-color: #ff6b6b; color: white; }
+    .bg-purchaser { background-color: #4ecdc4; color: white; }
+    .bg-eater { background-color: #ffe66d; color: #333; }
+    .stat-card { text-align: center; padding: 20px; background: white; border-radius: 10px; margin-bottom: 10px; }
+    .price-tag { font-size: 1.5rem; font-weight: bold; color: #2ecc71; }
+    .receipt-img { width: 100%; height: 150px; object-fit: cover; border-radius: 10px; margin-top: 10px; }
+    .fade-enter-active, .fade-leave-active { transition: opacity 0.3s; }
+    .fade-enter-from, .fade-leave-to { opacity: 0; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <!-- 导航栏 -->
+    <nav class="navbar navbar-expand-lg navbar-light bg-white shadow-sm">
+      <div class="container">
+        <a class="navbar-brand fw-bold" href="#"><i class="fas fa-utensils"></i> 吃饭记账</a>
+
+        <!-- 角色切换器 (仅用于演示/调试) -->
+        <div class="dropdown">
+          <button class="btn btn-outline-secondary dropdown-toggle btn-sm" type="button" data-bs-toggle="dropdown">
+            当前角色: {{ currentRoleName }}
+          </button>
+          <ul class="dropdown-menu">
+            <li><a class="dropdown-item" href="#" @click.prevent="switchRole('chef')">👨‍🍳 厨师长</a></li>
+            <li><a class="dropdown-item" href="#" @click.prevent="switchRole('purchaser')">🛒 采购员</a></li>
+            <li><a class="dropdown-item" href="#" @click.prevent="switchRole('eater')">🍽️ 干饭人</a></li>
+          </ul>
+        </div>
+      </div>
+    </nav>
+
+    <div class="container">
+      <!-- 厨师长视图 -->
+      <div v-if="currentRole === 'chef'">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+          <h4>👨‍🍳 厨师长后台</h4>
+          <button class="btn btn-primary" @click="openAddModal"><i class="fas fa-plus"></i> 发布新菜单</button>
+        </div>
+
+        <div class="card" v-for="day in days" :key="day.id">
+          <div class="card-body">
+            <div class="d-flex justify-content-between">
+              <h5 class="card-title">{{ day.date }}</h5>
+              <span :class="getStatusClass(day.status)">{{ getStatusText(day.status) }}</span>
+            </div>
+            <p class="card-text">{{ day.menu }}</p>
+            <div class="d-flex justify-content-between align-items-center">
+              <span class="text-muted">名额: {{ day.currentCount }}/{{ day.quota }}</span>
+              <button v-if="day.status === 'open'" class="btn btn-sm btn-outline-danger" @click="closeDay(day.id)">结束报名</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 采购员视图 -->
+      <div v-if="currentRole === 'purchaser'">
+        <h4 class="mb-4">🛒 采购记账</h4>
+
+        <div class="card" v-for="day in days" :key="day.id" @click="openPurchaserModal(day)" style="cursor: pointer;">
+          <div class="card-body">
+            <div class="d-flex justify-content-between">
+              <h5 class="card-title">{{ day.date }}</h5>
+              <span class="badge bg-secondary">{{ day.status }}</span>
+            </div>
+            <p class="card-text">{{ day.menu }}</p>
+            <div class="row text-center">
+              <div class="col-4">
+                <small class="text-muted">人数</small><br>
+                <strong>{{ day.currentCount }}</strong>
+              </div>
+              <div class="col-4">
+                <small class="text-muted">总额</small><br>
+                <strong v-if="day.totalAmount">£{{ day.totalAmount.toFixed(2) }}</strong>
+                <strong v-else class="text-muted">-</strong>
+              </div>
+              <div class="col-4">
+                <small class="text-muted">人均</small><br>
+                <strong v-if="day.totalAmount && day.currentCount" class="text-success">£{{ (day.totalAmount / day.currentCount).toFixed(2) }}</strong>
+                <strong v-else class="text-muted">-</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 干饭人视图 -->
+      <div v-if="currentRole === 'eater'">
+        <h4 class="mb-4">🍽️ 今日抢饭</h4>
+
+        <div v-if="openDays.length === 0" class="text-center text-muted py-5">
+          <i class="fas fa-utensils fa-3x mb-3"></i><br>
+          暂无开放的抢票
+        </div>
+
+        <div class="card" v-for="day in openDays" :key="day.id">
+          <div class="card-body">
+            <div class="d-flex justify-content-between">
+              <h5 class="card-title">{{ day.date }}</h5>
+              <span class="badge bg-primary">剩余 {{ day.quota - day.currentCount }}/{{ day.quota }}</span>
+            </div>
+            <p class="card-text">{{ day.menu }}</p>
+            <button class="btn btn-success w-100" @click="bookMeal(day)" :disabled="day.currentCount >= day.quota">
+              {{ day.currentCount >= day.quota ? '已满' : '抢名额' }}
+            </button>
+          </div>
+        </div>
+
+        <h5 class="mt-4">我的报名</h5>
+        <div class="list-group">
+          <div class="list-group-item" v-for="record in myRecords" :key="record.id">
+            {{ record.date }}
+            <span class="float-end badge bg-success">已确认</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 统计概览 (通用) -->
+      <div class="mt-5">
+        <h5>📊 财务统计</h5>
+        <div class="row">
+          <div class="col-md-4">
+            <div class="stat-card">
+              <div class="text-muted">总收入</div>
+              <div class="price-tag">£{{ totalIncome }}</div>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="stat-card">
+              <div class="text-muted">总人次</div>
+              <div class="price-tag">{{ totalPeople }}</div>
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="stat-card">
+              <div class="text-muted">人均</div>
+              <div class="price-tag">£{{ averagePrice }}</div>
+            </div>
+          </div>
+        </div>
+        <button class="btn btn-outline-dark w-100 mt-3" @click="exportPDF"><i class="fas fa-file-pdf"></i> 导出 PDF 报表</button>
+      </div>
+    </div>
+
+    <!-- 厨师长: 添加菜单弹窗 -->
+    <div class="modal fade" id="addMenuModal" tabindex="-1">
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">发布菜单</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body">
+            <div class="mb-3">
+              <label class="form-label">日期</label>
+              <input type="date" class="form-control" v-model="newMenu.date">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">菜单</label>
+              <input type="text" class="form-control" v-model="newMenu.menu" placeholder="例如：宫保鸡丁+米饭">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">名额</label>
+              <input type="number" class="form-control" v-model="newMenu.quota">
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+            <button type="button" class="btn btn-primary" @click="submitMenu">发布</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 采购员: 记账弹窗 -->
+    <div class="modal fade" id="purchaserModal" tabindex="-1">
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">记账 - {{ selectedDay.date }}</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body">
+            <div class="mb-3">
+              <label class="form-label">总消费金额 (£)</label>
+              <input type="number" class="form-control" v-model="purchaserForm.amount" step="0.01">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">收据留档 (点击上传)</label>
+              <input type="file" class="form-control" @change="handleReceiptUpload" accept="image/*">
+              <div class="mt-2" v-if="purchaserForm.receipts.length">
+                <img v-for="(src, idx) in purchaserForm.receipts" :key="idx" :src="src" class="receipt-img">
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+            <button type="button" class="btn btn-primary" @click="submitPurchase">保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Vue 3 -->
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <!-- Bootstrap JS -->
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+  <script>
+    const { createApp } = Vue;
+
+    createApp({
+      data() {
+        return {
+          currentRole: 'chef', // chef, purchaser, eater
+          days: [],
+          records: [],
+          newMenu: { date: '', menu: '', quota: 10 },
+          selectedDay: null,
+          purchaserForm: { amount: '', receipts: [] }
+        }
+      },
+      computed: {
+        currentRoleName() {
+          return { chef: '👨‍🍳 厨师长', purchaser: '🛒 采购员', eater: '🍽️ 干饭人' }[this.currentRole];
+        },
+        openDays() {
+          return this.days.filter(d => d.status === 'open');
+        },
+        myRecords() {
+          // 简单模拟：查找今天之前的报名
+          return this.records; // 在真实场景需要关联 openId
+        },
+        totalIncome() {
+          return this.days.reduce((sum, d) => sum + (d.totalAmount || 0), 0).toFixed(2);
+        },
+        totalPeople() {
+          return this.days.reduce((sum, d) => sum + (d.currentCount || 0), 0);
+        },
+        averagePrice() {
+          const total = parseFloat(this.totalIncome);
+          const people = this.totalPeople;
+          return people > 0 ? (total / people).toFixed(2) : '0.00';
+        }
+      },
+      mounted() {
+        this.loadData();
+        // 默认明天的日期
+        const tomorrow = new Date();
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        this.newMenu.date = tomorrow.toISOString().split('T')[0];
+      },
+      methods: {
+        loadData() {
+          const storedDays = localStorage.getItem('meal_days');
+          const storedRecords = localStorage.getItem('meal_records');
+          if (storedDays) this.days = JSON.parse(storedDays);
+          if (storedRecords) this.records = JSON.parse(storedRecords);
+        },
+        saveData() {
+          localStorage.setItem('meal_days', JSON.stringify(this.days));
+          localStorage.setItem('meal_records', JSON.stringify(this.records));
+        },
+        switchRole(role) {
+          this.currentRole = role;
+        },
+        getStatusClass(status) {
+          return {
+            'open': 'badge bg-success',
+            'closed': 'badge bg-secondary',
+            'completed': 'badge bg-info'
+          }[status] || 'badge bg-light';
+        },
+        getStatusText(status) {
+          return { 'open': '抢票中', 'closed': '已结束', 'completed': '已完成' }[status];
+        },
+
+        // 厨师长操作
+        openAddModal() {
+          const modal = new bootstrap.Modal(document.getElementById('addMenuModal'));
+          modal.show();
+        },
+        submitMenu() {
+          if (!this.newMenu.date || !this.newMenu.menu) return alert('请填写完整');
+
+          this.days.unshift({
+            id: Date.now(),
+            ...this.newMenu,
+            currentCount: 0,
+            status: 'open',
+            totalAmount: 0,
+            receipts: [],
+            createdAt: new Date().toISOString()
+          });
+          this.saveData();
+          bootstrap.Modal.getInstance(document.getElementById('addMenuModal')).hide();
+          alert('发布成功');
+        },
+        closeDay(id) {
+          if (!confirm('确定要结束抢名额吗？')) return;
+          const day = this.days.find(d => d.id === id);
+          if (day) day.status = 'closed';
+          this.saveData();
+        },
+
+        // 采购员操作
+        openPurchaserModal(day) {
+          this.selectedDay = day;
+          this.purchaserForm = {
+            amount: day.totalAmount || '',
+            receipts: day.receipts || []
+          };
+          const modal = new bootstrap.Modal(document.getElementById('purchaserModal'));
+          modal.show();
+        },
+        handleReceiptUpload(e) {
+          const file = e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = (e) => {
+            this.purchaserForm.receipts.push(e.target.result);
+          };
+          reader.readAsDataURL(file);
+        },
+        submitPurchase() {
+          if (!this.selectedDay) return;
+          this.selectedDay.totalAmount = parseFloat(this.purchaserForm.amount) || 0;
+          this.selectedDay.receipts = this.purchaserForm.receipts;
+          this.selectedDay.status = 'completed'; // 记账后自动完成
+          this.saveData();
+          bootstrap.Modal.getInstance(document.getElementById('purchaserModal')).hide();
+          alert('保存成功');
+        },
+
+        // 干饭人操作
+        bookMeal(day) {
+          if (day.currentCount >= day.quota) return alert('名额已满');
+          if (!confirm(`确认抢 ${day.date} 的「${day.menu}」吗？`)) return;
+
+          day.currentCount++;
+          this.records.push({
+            id: Date.now(),
+            dayId: day.id,
+            date: day.date,
+            createdAt: new Date().toISOString()
+          });
+          this.saveData();
+          alert('抢票成功！');
+        },
+
+        exportPDF() {
+          alert('功能开发中...\n\n在真实环境中，这里会生成并下载 PDF 报表。\n当前数据仅保存在浏览器本地。');
+        }
+      }
+    }).mount('#app');
+  </script>
+</body>
+</html>
